@@ -41,7 +41,7 @@ jobs:
         include:
           - goos: linux
             goarch: amd64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
           - goos: linux
             goarch: arm64
             runner: ubuntu-24.04-arm
@@ -97,6 +97,18 @@ jobs:
       - name: Package
         shell: bash
         run: bash ./package-release.sh dist
+
+      - name: Load packaged plugin on baseline x86-64
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user
+          unzip -q dist/*_linux_amd64.zip usage-statistics.so -d "$RUNNER_TEMP"
+          cc -march=x86-64 -I. testdata/plugin_init.c -ldl -o "$RUNNER_TEMP/plugin-init"
+          for cpu in qemu64 IvyBridge; do
+            echo "Checking plugin initialization on $cpu"
+            qemu-x86_64 -cpu "$cpu" "$RUNNER_TEMP/plugin-init" "$RUNNER_TEMP/usage-statistics.so"
+          done
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

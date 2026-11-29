@@ -11,9 +11,15 @@ if [[ ! -s web/dist/index.html ]]; then
 fi
 
 ext="so"
-case "$(go env GOOS)" in
-  windows) ext="dll" ;;
-  darwin) ext="dylib" ;;
+case "$(go env GOOS)/$(go env GOARCH)" in
+  linux/amd64)
+    # Some Linux toolchains default to x86-64-v3 even when Go targets v1.
+    export GOAMD64=v1
+    CGO_CFLAGS="$(go env CGO_CFLAGS) -march=x86-64"
+    export CGO_CFLAGS
+    ;;
+  windows/*) ext="dll" ;;
+  darwin/*) ext="dylib" ;;
 esac
 
 ldflags="-s -w"
