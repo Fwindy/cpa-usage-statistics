@@ -13,6 +13,7 @@ import (
 // pluginConfig holds the plugin-owned settings read from
 // plugins.configs.usage-statistics.
 type pluginConfig struct {
+	SQLiteWAL     bool
 	DataDir       string
 	RetentionDays int
 }
@@ -27,6 +28,9 @@ func parseConfig(raw []byte) pluginConfig {
 	var m map[string]any
 	if err := yaml.Unmarshal(raw, &m); err != nil || m == nil {
 		return cfg
+	}
+	if v, ok := lookupConfig(m, "sqlite_wal", "启用WAL"); ok {
+		cfg.SQLiteWAL, _ = strconv.ParseBool(strings.TrimSpace(toConfigString(v)))
 	}
 	if v, ok := lookupConfig(m, "data_dir", "数据目录"); ok {
 		cfg.DataDir = strings.TrimSpace(toConfigString(v))

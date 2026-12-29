@@ -234,3 +234,54 @@ func TestMigrateSchemaAddsMissingColumns(t *testing.T) {
 		t.Fatalf("Insert after migrate: %v", err)
 	}
 }
+
+func TestInsertWithConcurrentReader(t *testing.T) {
+	for _, mode := range []string{"delete", "wal"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("USAGE_STATISTICS_DIR", dir)
+			t.Cleanup(closeStore)
+			cfg := []byte(`{}`)
+			if mode == "wal" {
+				cfg = []byte(`{"config_yaml":"sqlite_wal: true"}`)
+			}
+			if err := configurePlugin(cfg); err != nil {
+				t.Fatal(err)
+			}
+			store := currentStore()
+			// Force the insert to use a fresh connection.
+			store.db.SetMaxIdleConns(0)
+			reader, err := sql.Open("sqlite", filepath.Join(dir, "usage.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			tx, err := reader.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			var journal string
+			if err := tx.QueryRow("PRAGMA journal_mode").Scan(&journal); err != nil || journal != mode {
+				t.Fatalf("journal mode = %q, want %q, err = %v", journal, mode, err)
+			}
+			var count int
+			if err := tx.QueryRow("SELECT count(*) FROM usage_records").Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			// With a rollback journal the writer must wait for the reader.
+			// In WAL mode it must complete while the snapshot is still open.
+			if mode == "delete" {
+				time.AfterFunc(100*time.Millisecond, func() { _ = tx.Rollback() })
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), insertTimeout)
+			defer cancel()
+			if err := store.Insert(ctx, Record{ID: "during-read"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.db.QueryRow("SELECT count(*) FROM usage_records").Scan(&count); err != nil || count != 1 {
+				t.Fatalf("persisted rows = %d, err = %v", count, err)
+			}
+		})
+	}
+}

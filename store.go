@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +28,13 @@ func NewSQLiteStore(path string) (*SQLiteStore, error) {
 	if err := prepareSQLitePath(path); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", path)
+	// Apply the busy timeout to every connection, below the 5s insert deadline.
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(abs), RawQuery: "_pragma=busy_timeout(3000)"}
+	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		return nil, fmt.Errorf("usage sqlite open: %w", err)
 	}
@@ -38,6 +45,20 @@ func NewSQLiteStore(path string) (*SQLiteStore, error) {
 		return nil, err
 	}
 	return store, nil
+}
+
+func (s *SQLiteStore) enableWAL() error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("usage sqlite store is nil")
+	}
+	var mode string
+	if err := s.db.QueryRow("PRAGMA journal_mode=WAL").Scan(&mode); err != nil {
+		return fmt.Errorf("usage sqlite enable WAL: %w", err)
+	}
+	if mode != "wal" {
+		return fmt.Errorf("usage sqlite requested WAL, got journal mode %q", mode)
+	}
+	return nil
 }
 
 func prepareSQLitePath(path string) error {
