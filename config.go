@@ -15,6 +15,7 @@ import (
 type pluginConfig struct {
 	DataDir       string
 	RetentionDays int
+	PrivacyMode   bool
 }
 
 // parseConfig reads the plugin config YAML block, accepting English keys and
@@ -33,6 +34,9 @@ func parseConfig(raw []byte) pluginConfig {
 	}
 	if v, ok := lookupConfig(m, "retention_days", "用量保留天数"); ok {
 		cfg.RetentionDays = toConfigInt(v)
+	}
+	if v, ok := lookupConfig(m, "privacy_mode", "隐私模式"); ok {
+		cfg.PrivacyMode, _ = strconv.ParseBool(strings.TrimSpace(toConfigString(v)))
 	}
 	return cfg
 }

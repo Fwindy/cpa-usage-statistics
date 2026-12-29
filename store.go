@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -16,7 +17,8 @@ const sqliteTimestampLayout = "2006-01-02T15:04:05.000000000Z07:00"
 
 // SQLiteStore persists usage records in a pure-Go SQLite database.
 type SQLiteStore struct {
-	db *sql.DB
+	db      *sql.DB
+	privacy atomic.Pointer[privacyFilter]
 }
 
 // NewSQLiteStore opens (creating if needed) the usage database at path.
@@ -65,6 +67,7 @@ func (s *SQLiteStore) initSchema(ctx context.Context) error {
 	id TEXT PRIMARY KEY,
 	timestamp TEXT NOT NULL,
 	api_key TEXT NOT NULL DEFAULT '',
+	redacted INTEGER NOT NULL DEFAULT 0,
 	provider TEXT NOT NULL DEFAULT '',
 	model TEXT NOT NULL DEFAULT '',
 	response_model TEXT NOT NULL DEFAULT '',
@@ -113,6 +116,7 @@ func (s *SQLiteStore) migrateSchema(ctx context.Context) error {
 		ddl  string
 	}{
 		{"api_key", `ALTER TABLE usage_records ADD COLUMN api_key TEXT NOT NULL DEFAULT ''`},
+		{"redacted", `ALTER TABLE usage_records ADD COLUMN redacted INTEGER NOT NULL DEFAULT 0`},
 		{"provider", `ALTER TABLE usage_records ADD COLUMN provider TEXT NOT NULL DEFAULT ''`},
 		{"model", `ALTER TABLE usage_records ADD COLUMN model TEXT NOT NULL DEFAULT ''`},
 		{"response_model", `ALTER TABLE usage_records ADD COLUMN response_model TEXT NOT NULL DEFAULT ''`},
@@ -182,6 +186,11 @@ func (s *SQLiteStore) Insert(ctx context.Context, record Record) error {
 		return fmt.Errorf("usage record id is empty")
 	}
 
+	filter := s.privacy.Load()
+	if filter != nil {
+		record.APIKey = filter.keyLabel(record.APIKey)
+		record.Source, record.AuthID, record.FailureBody = "", "", ""
+	}
 	tokens := nonNegativeTokenStats(record.Tokens)
 	tokens.TotalTokens = normalizeTotalTokens(tokens)
 
@@ -190,8 +199,8 @@ INSERT INTO usage_records (
 	id, timestamp, api_key, provider, model, response_model, alias, source, auth_id, auth_index, auth_type, executor_type,
 	reasoning_effort, service_tier, latency_ms, ttft_ms,
 	input_tokens, output_tokens, reasoning_tokens, cached_tokens, cache_read_tokens, cache_creation_tokens, total_tokens,
-	failed, failure_status_code, failure_body
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	failed, failure_status_code, failure_body, redacted
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `,
 		strings.TrimSpace(record.ID),
 		formatRecordTimestamp(record.Timestamp),
@@ -219,6 +228,7 @@ INSERT INTO usage_records (
 		boolToInt(record.Failed),
 		nonNegativeInt(record.FailureStatusCode),
 		strings.TrimSpace(record.FailureBody),
+		boolToInt(filter != nil),
 	)
 	if err != nil {
 		return fmt.Errorf("usage sqlite insert: %w", err)
@@ -235,7 +245,7 @@ func (s *SQLiteStore) Query(ctx context.Context, rng QueryRange) (APIUsage, erro
 SELECT id, timestamp, api_key, provider, model, response_model, alias, source, auth_id, auth_index, auth_type, executor_type,
        reasoning_effort, service_tier, latency_ms, ttft_ms,
        input_tokens, output_tokens, reasoning_tokens, cached_tokens, cache_read_tokens, cache_creation_tokens, total_tokens,
-       failed, failure_status_code, failure_body
+       failed, failure_status_code, failure_body, redacted
 FROM usage_records`
 	args := make([]any, 0, 2)
 	where := make([]string, 0, 2)
@@ -258,11 +268,13 @@ FROM usage_records`
 	}
 	defer func() { _ = rows.Close() }()
 
+	filter := s.privacy.Load()
 	result := APIUsage{}
 	for rows.Next() {
 		var timestampText string
 		var apiKey string
 		var failedInt int
+		var redacted bool
 		detail := RequestDetail{}
 		if err := rows.Scan(
 			&detail.ID,
@@ -291,6 +303,7 @@ FROM usage_records`
 			&failedInt,
 			&detail.FailureStatusCode,
 			&detail.FailureBody,
+			&redacted,
 		); err != nil {
 			return nil, fmt.Errorf("usage sqlite scan: %w", err)
 		}
@@ -303,6 +316,11 @@ FROM usage_records`
 		detail.TTFTMs = nonNegative(detail.TTFTMs)
 		detail.Failed = failedInt != 0
 
+		// Mask older rows on read without rewriting history or relabeling private rows.
+		if filter != nil && !redacted {
+			apiKey = filter.keyLabel(apiKey)
+			detail.Source, detail.AuthID, detail.FailureBody = "", "", ""
+		}
 		key := groupingKey(apiKey, detail.Provider)
 		modelKey := normalizeModel(detail.Model)
 		if result[key] == nil {

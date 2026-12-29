@@ -118,6 +118,7 @@ func registerResponse() registerResponsePayload {
 			ConfigFields: []configFieldInfo{
 				{Name: "data_dir", Type: "string", Description: "Directory for usage.db. Defaults to ~/.cli-proxy-api/plugins/usage-statistics."},
 				{Name: "retention_days", Type: "integer", Description: "Delete usage records older than this many days. 0 disables cleanup."},
+				{Name: "privacy_mode", Type: "boolean", Description: "Replace API keys with stable labels and omit source, auth ID and failure body in usage records."},
 			},
 		},
 		Capabilities: capabilitiesInfo{UsagePlugin: true, ManagementAPI: true},
@@ -422,10 +423,14 @@ func ensureStore(cfg pluginConfig) error {
 	storeMu.Lock()
 	defer storeMu.Unlock()
 	if globalStore != nil && currentDBPath == path {
-		return nil
+		return globalStore.setPrivacyMode(cfg.PrivacyMode)
 	}
 	store, err := NewSQLiteStore(path)
 	if err != nil {
+		return err
+	}
+	if err := store.setPrivacyMode(cfg.PrivacyMode); err != nil {
+		_ = store.Close()
 		return err
 	}
 	if globalStore != nil {

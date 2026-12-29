@@ -39,9 +39,14 @@ plugins:
       data_dir: ""
       # 可选：保留天数，超过则清理旧记录；0 表示不清理
       retention_days: 0
+      privacy_mode: false
 ```
 
 `data_dir` 也可用环境变量 `USAGE_STATISTICS_DIR` 指定。中文配置键 `用量保留天数`、`数据目录` 同样可用。
+
+启用 `privacy_mode`（中文键 `隐私模式`）后，新记录用数据库内稳定的标签替代 API 密钥，清空 `source`、`auth_id` 和 `failure_body`，保留 `auth_index`、模型、用量和错误状态码。仅依赖 `source` 的凭证匹配会失效。标签使用存放在同一数据库中的随机盐生成，不提供加密保护。
+
+隐私模式下查询旧记录也会脱敏，但旧记录和已有备份中的明文仍然存在。关闭后，旧记录恢复原样显示，已脱敏的新记录无法还原。
 
 ## API
 
