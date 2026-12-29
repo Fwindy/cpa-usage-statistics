@@ -35,6 +35,8 @@ plugins:
     usage-statistics:
       enabled: true
       priority: 100
+      # 可选，允许其他程序在插件写入时读取本地数据库
+      sqlite_wal: false
       # 可选：usage.db 存放目录；缺省为 ~/.cli-proxy-api/plugins/usage-statistics
       data_dir: ""
       # 可选：保留天数，超过则清理旧记录；0 表示不清理
@@ -99,6 +101,8 @@ Content-Type: application/json
 
 ## 说明
 
+- SQLite 遇到短暂锁冲突时最多等待 3 秒。设置 `sqlite_wal: true`（中文键 `启用WAL`）可启用并发读写，仅适用于同一台机器上的本地文件系统。WAL 模式会保存在数据库中，省略该选项或设为 `false` 会保留当前模式。
+- 在线备份请使用 SQLite 的 `.backup` 命令。仅复制 `usage.db` 可能漏掉尚在 `-wal` 文件中的记录。
 - 本插件仅使用上游 `UsageRecord` ABI 现有字段。失败判定为 `Failed || failure_status_code >= 400`。
 - `response_model` 记录宿主传入的 `ResponseModel`（上游响应声明的模型名），与请求模型 `model`、别名 `alias` 分开保存。旧数据库会自动补列；历史记录、旧宿主或未返回模型名的请求保持为空，查询时省略该字段。
 - 本地构建时，先在 `web/` 运行 `bun install --frozen-lockfile` 和 `bun run verify`，再运行 Go 测试或 `package-release.sh`。

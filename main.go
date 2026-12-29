@@ -116,6 +116,7 @@ func registerResponse() registerResponsePayload {
 			Author:           pluginAuthor,
 			GitHubRepository: pluginRepository,
 			ConfigFields: []configFieldInfo{
+				{Name: "sqlite_wal", Type: "boolean", Description: "Enable persistent WAL mode for local databases. False leaves the journal mode unchanged."},
 				{Name: "data_dir", Type: "string", Description: "Directory for usage.db. Defaults to ~/.cli-proxy-api/plugins/usage-statistics."},
 				{Name: "retention_days", Type: "integer", Description: "Delete usage records older than this many days. 0 disables cleanup."},
 			},
@@ -481,6 +482,11 @@ func configurePlugin(request []byte) error {
 	retentionDays.Store(int64(cfg.RetentionDays))
 	if err := ensureStore(cfg); err != nil {
 		return err
+	}
+	if cfg.SQLiteWAL {
+		if err := currentStore().enableWAL(); err != nil {
+			return err
+		}
 	}
 	if cfg.RetentionDays > 0 {
 		cleanupMu.Lock()
